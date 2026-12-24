@@ -1,0 +1,129 @@
+name: Build Windows, Android & iOS Releases
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag (e.g., v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Create Windows Launcher
+        shell: pwsh
+        run: |
+          $code = @(
+            "import sys, os",
+            "def resolve_path(p): return os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(__file__)), p)",
+            "if __name__ == '__main__':",
+            "    sys.argv = ['streamlit', 'run', resolve_path('app.py'), '--global.developmentMode=false']",
+            "    from streamlit.web import cli as stcli",
+            "    sys.exit(stcli.main())"
+          )
+          $code | Set-Content -Path run_desktop.py -Encoding UTF8
+
+      - name: Install and Build EXE
+        run: |
+          pip install -r requirements.txt pyinstaller
+          pyinstaller --onefile --name SnapAndExplain-Windows --add-data "app.py;." --add-data "groq_vision.py;." --collect-all streamlit --collect-all openai --collect-all PIL --copy-metadata streamlit run_desktop.py
+
+      - name: Upload EXE
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
+          files: dist/*.exe
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Prepare Flet Project
+        run: |
+          mkdir -p mobile_build/src
+          cp mobile_app.py mobile_build/main.py
+          cp mobile_app.py mobile_build/src/main.py
+          cp groq_vision.py mobile_build/groq_vision.py
+          cp groq_vision.py mobile_build/src/groq_vision.py
+          printf '[project]\nname = "snap-and-explain"\nversion = "1.0.0"\ndependencies = ["flet", "openai", "pillow"]\n' > mobile_build/pyproject.toml
+
+      - name: Build Android APK
+        working-directory: mobile_build
+        run: |
+          pip install "flet[all]"
+          set +o pipefail
+          yes | flet build apk --module-name main --output ./out
+          ls -lh ./out/*.apk
+
+      - name: Upload APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
+          files: mobile_build/out/*.apk
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Prepare Flet Project
+        run: |
+          mkdir -p mobile_build/src
+          cp mobile_app.py mobile_build/main.py
+          cp mobile_app.py mobile_build/src/main.py
+          cp groq_vision.py mobile_build/groq_vision.py
+          cp groq_vision.py mobile_build/src/groq_vision.py
+          printf '[project]\nname = "snap-and-explain"\nversion = "1.0.0"\ndependencies = ["flet", "openai", "pillow"]\n' > mobile_build/pyproject.toml
+
+      - name: Build Unsigned iOS IPA
+        working-directory: mobile_build
+        run: |
+          pip install "flet[all]"
+          set +o pipefail
+          yes | flet build ipa --module-name main --output ./out || true
+          mkdir -p ./out Payload
+          APP_PATH=$(find build -name "*.app" -type d | head -n 1)
+          if [ -n "$APP_PATH" ]; then
+            cp -R "$APP_PATH" Payload/
+            zip -qr ./out/SnapAndExplain-iOS.ipa Payload
+          fi
+          ls -lh ./out/*.ipa
+
+      - name: Upload IPA
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
+          files: mobile_build/out/*.ipa
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
