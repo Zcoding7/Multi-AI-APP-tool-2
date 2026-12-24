@@ -1,4 +1,4 @@
-name: Build Windows, Android & iOS Releases
+name: Build All Platform Releases
 
 on:
   push:
@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Create Windows Launcher
+      - name: Create Desktop Launcher
         shell: pwsh
         run: |
           $code = @(
@@ -41,11 +41,80 @@ jobs:
           pip install -r requirements.txt pyinstaller
           pyinstaller --onefile --name SnapAndExplain-Windows --add-data "app.py;." --add-data "groq_vision.py;." --collect-all streamlit --collect-all openai --collect-all PIL --copy-metadata streamlit run_desktop.py
 
-      - name: Upload EXE
+      - name: Upload Windows EXE
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
           files: dist/*.exe
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Create Desktop Launcher
+        run: |
+          cat << 'EOF' > run_desktop.py
+          import sys, os
+          def resolve_path(p):
+              return os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(__file__)), p)
+          if __name__ == '__main__':
+              sys.argv = ['streamlit', 'run', resolve_path('app.py'), '--global.developmentMode=false']
+              from streamlit.web import cli as stcli
+              sys.exit(stcli.main())
+          EOF
+
+      - name: Install and Build Linux Binary
+        run: |
+          pip install -r requirements.txt pyinstaller
+          pyinstaller --onefile --name SnapAndExplain-Linux --add-data "app.py:." --add-data "groq_vision.py:." --collect-all streamlit --collect-all openai --collect-all PIL --copy-metadata streamlit run_desktop.py
+
+      - name: Upload Linux Binary
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
+          files: dist/SnapAndExplain-Linux
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Create Desktop Launcher
+        run: |
+          cat << 'EOF' > run_desktop.py
+          import sys, os
+          def resolve_path(p):
+              return os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(__file__)), p)
+          if __name__ == '__main__':
+              sys.argv = ['streamlit', 'run', resolve_path('app.py'), '--global.developmentMode=false']
+              from streamlit.web import cli as stcli
+              sys.exit(stcli.main())
+          EOF
+
+      - name: Install and Build macOS App
+        run: |
+          pip install -r requirements.txt pyinstaller
+          pyinstaller --onedir --windowed --name SnapAndExplain-macOS --add-data "app.py:." --add-data "groq_vision.py:." --collect-all streamlit --collect-all openai --collect-all PIL --copy-metadata streamlit run_desktop.py
+          cd dist && zip -qr SnapAndExplain-macOS.zip SnapAndExplain-macOS.app
+
+      - name: Upload macOS ZIP
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
+          files: dist/SnapAndExplain-macOS.zip
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -77,13 +146,15 @@ jobs:
           pip install "flet[all]"
           set +o pipefail
           yes | flet build apk --module-name main --output ./out
-          ls -lh ./out/*.apk
+          mkdir -p release_assets
+          find . -name "*.apk" -exec cp {} release_assets/ \;
+          ls -lh release_assets/
 
       - name: Upload APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          files: mobile_build/out/*.apk
+          files: mobile_build/release_assets/*.apk
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -111,19 +182,19 @@ jobs:
           pip install "flet[all]"
           set +o pipefail
           yes | flet build ipa --module-name main --output ./out || true
-          mkdir -p ./out Payload
-          APP_PATH=$(find build -name "*.app" -type d | head -n 1)
+          mkdir -p release_assets Payload
+          APP_PATH=$(find . -name "*.app" -type d | head -n 1)
           if [ -n "$APP_PATH" ]; then
             cp -R "$APP_PATH" Payload/
-            zip -qr ./out/SnapAndExplain-iOS.ipa Payload
+            zip -qr release_assets/SnapAndExplain-iOS.ipa Payload
           fi
-          ls -lh ./out/*.ipa
+          ls -lh release_assets/
 
       - name: Upload IPA
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          files: mobile_build/out/*.ipa
+          files: mobile_build/release_assets/*.ipa
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
